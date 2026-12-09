@@ -28,7 +28,7 @@ dependencies {
     // This could be replaced with another logging api to automatically generate log files
     runtimeOnly("org.slf4j:slf4j-simple:2.0.20")
 
-    implementation("com.github.SkyHanniStudios:SkyHanniChangelogBuilder:1.1.10") // Changelog Builder
+    implementation("com.github.SkyHanniStudios:SkyHanniChangelogBuilder:1.1.11") // Changelog Builder
 }
 
 tasks.test {
