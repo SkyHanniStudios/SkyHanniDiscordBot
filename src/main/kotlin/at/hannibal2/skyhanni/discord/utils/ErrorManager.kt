@@ -2,6 +2,7 @@ package at.hannibal2.skyhanni.discord.utils
 
 import at.hannibal2.skyhanni.discord.*
 import at.hannibal2.skyhanni.discord.command.BaseCommand
+import java.util.*
 
 object ErrorManager {
 
@@ -45,12 +46,18 @@ object ErrorManager {
 
     private fun Throwable.formattedStackTrace(): String = getCustomStackTrace(fullStackTrace = false).joinToString("\n")
 
-    // TODO add logic to make thee final stack trace shorter, like in sh mod
+    // TODO add logic to make the final stack trace shorter, like in sh mod
     private fun Throwable.getCustomStackTrace(
         fullStackTrace: Boolean,
         parent: List<String> = emptyList(),
+        seenThrowables: MutableSet<Throwable> = Collections.newSetFromMap(IdentityHashMap()),
     ): List<String> = buildList {
-        this.add("Caused by ${javaClass.name}: $message")
+        if (!seenThrowables.add(this@getCustomStackTrace)) {
+            this.add("<Infinite recurring causes>")
+            return@buildList
+        }
+
+        this.add("Caused by ${this@getCustomStackTrace.javaClass.name}: $message")
 
         for (traceElement in stackTrace) {
             val text = "\tat $traceElement"
@@ -77,13 +84,8 @@ object ErrorManager {
             this.add(visualText)
         }
 
-        if (this === cause) {
-            this.add("<Infinite recurring causes>")
-            return@buildList
-        }
-
         cause?.let {
-            addAll(it.getCustomStackTrace(fullStackTrace, this))
+            addAll(it.getCustomStackTrace(fullStackTrace, this, seenThrowables))
         }
     }
 
