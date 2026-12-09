@@ -31,15 +31,22 @@ object ChangelogGenerator {
 
     /**
      * Runs the builder through [ChangelogRunner] in its own JVM and blocks until it ends or the timeout kills it.
+     * Null [minecraftVersions] lets the builder use its defaults, an empty list is rejected.
      * [onStarted] runs once the process is running.
      */
-    fun generate(version: ModVersion, previousVersion: ModVersion?, onStarted: () -> Unit): Result {
+    fun generate(
+        version: ModVersion,
+        previousVersion: ModVersion?,
+        minecraftVersions: List<String>?,
+        onStarted: () -> Unit,
+    ): Result {
+        require(minecraftVersions?.isEmpty() != true) { "Empty Minecraft versions, pass null for the builder defaults" }
         val files = mutableListOf<File>()
         var process: Process? = null
         try {
             val stdout = createTempFile(".out", files)
             val stderr = createTempFile(".err", files)
-            process = ProcessBuilder(buildCommand(version, previousVersion))
+            process = ProcessBuilder(buildCommand(version, previousVersion, minecraftVersions))
                 .redirectOutput(stdout)
                 .redirectError(stderr)
                 .start()
@@ -69,7 +76,11 @@ object ChangelogGenerator {
         }
 
     // passes the classpath of this JVM on, so the child loads the same builder version as the bot
-    private fun buildCommand(version: ModVersion, previousVersion: ModVersion?): List<String> = buildList {
+    private fun buildCommand(
+        version: ModVersion,
+        previousVersion: ModVersion?,
+        minecraftVersions: List<String>?,
+    ): List<String> = buildList {
         add(File(System.getProperty("java.home"), "bin/java").path)
         add("-Dstdout.encoding=UTF-8")
         add("-Dstderr.encoding=UTF-8")
@@ -77,7 +88,11 @@ object ChangelogGenerator {
         add(System.getProperty("java.class.path"))
         add(ChangelogRunner::class.java.name)
         add(version.toString())
-        previousVersion?.let { add(it.toString()) }
+        // the runner reads by position, the placeholder keeps the slot of a missing previous version
+        if (previousVersion != null || minecraftVersions != null) {
+            add(previousVersion?.toString() ?: ChangelogRunner.NO_PREVIOUS_VERSION)
+        }
+        minecraftVersions?.let { add(it.joinToString(",")) }
     }
 
     // a stack trace ends in frames, the exception and "Caused by" lines are the unindented ones

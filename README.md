@@ -87,11 +87,15 @@ Displays information about the pull request with the given number, including a l
 
 ### Changelog
 
-`/changelog [preview|announcement]`  
+`/changelog [preview|announcement] [minecraft versions]`, only as slash command\
 Code reviewers post the changelog of the next beta to the preview channel. The bot starts a thread under that message,
 and the webhook posts the internal changelog into it, one message per category. A second run for the same version
 edits all of these messages instead of posting new ones.
-With `announcement`, admins post the changelog of the latest released beta to the announcement channel.
+With `announcement`, admins post the changelog of the latest released beta to the announcement channel. Its download
+lines list the Minecraft versions Modrinth has the release for, which have to match the jars of the published GitHub
+release. Otherwise, the bot posts nothing, and if the GitHub release has jars, it suggests passing their versions by
+hand, as in `minecraft:26.2,26.3`. Versions passed by hand skip Modrinth and only have to exist in the GitHub
+release. The preview takes them unchecked and uses the defaults of the changelog builder without them.
 The posted messages are remembered in `changelog_messages.json`, next to `config.json`.
 
 Setup:

@@ -9,11 +9,9 @@ import at.hannibal2.skyhanni.discord.Utils.logAction
 import at.hannibal2.skyhanni.discord.Utils.reply
 import at.hannibal2.skyhanni.discord.Utils.replyLong
 import at.hannibal2.skyhanni.discord.Utils.userError
-import at.hannibal2.skyhanni.discord.changelog.ChangelogGenerator
-import at.hannibal2.skyhanni.discord.changelog.ChangelogMessages
-import at.hannibal2.skyhanni.discord.changelog.ChangelogTarget
-import at.hannibal2.skyhanni.discord.changelog.ChangelogWebhook
+import at.hannibal2.skyhanni.discord.changelog.*
 import at.hannibal2.skyhanni.discord.command.ChangelogCommand.post
+import at.hannibal2.skyhanni.discord.github.ArtifactNames
 import at.hannibal2.skyhanni.discord.github.GitHubClient
 import at.hannibal2.skyhanni.discord.utils.ErrorManager.handleError
 import net.dv8tion.jda.api.entities.Member
@@ -28,6 +26,11 @@ object ChangelogCommand : BaseCommand() {
         "Posts the next beta changelog as preview, or the latest beta changelog as announcement."
     override val options: List<Option> = listOf(
         Option("target", "preview (default) or announcement.", required = false, autoComplete = true),
+        Option(
+            "minecraft",
+            "Minecraft versions like 26.2,26.3. Without it: defaults for preview, Modrinth for announcement.",
+            required = false,
+        ),
     )
 
     override val requiredRole: PermissionRole = PermissionRole.CODE_REVIEWER
@@ -38,6 +41,7 @@ object ChangelogCommand : BaseCommand() {
     private val github = GitHubClient("SkyHanniStudios", "SkyHanni", BOT.config.githubTokenPullRequests)
     private val cooldown = 1.minutes
     private val tagPattern = "\\d+\\.\\d+\\.\\d+".toPattern()
+    private val minecraftVersionPattern = "\\d+(?:\\.\\d+)+".toPattern()
 
     private val running = AtomicBoolean(false)
 
@@ -56,12 +60,26 @@ object ChangelogCommand : BaseCommand() {
         ChangelogTarget.entries.map { it.label }.filter { it.contains(input, ignoreCase = true) }
 
     override fun CommandEvent.execute(args: List<String>) {
-        if (args.size > 1) return wrongUsage("[preview|announcement]")
-        val input = args.firstOrNull()?.lowercase() ?: ChangelogTarget.PREVIEW.label
-        val target = ChangelogTarget.entries.find { it.label == input } ?: return wrongUsage("[preview|announcement]")
+        fun targetOf(arg: String) = ChangelogTarget.entries.find { it.label == arg.trim().lowercase() }
 
+        // slash commands leave out options that are not given, so the arguments are told apart by content
+        val (targetArgs, versionArgs) = args.partition { targetOf(it) != null }
+        if (targetArgs.size > 1 || versionArgs.size > 1) {
+            return wrongUsage("[preview|announcement] [minecraft versions]")
+        }
+        val target = targetArgs.firstOrNull()?.let { targetOf(it) } ?: ChangelogTarget.PREVIEW
         if (target == ChangelogTarget.ANNOUNCEMENT && member?.hasRoleOrAbove(PermissionRole.ADMIN) != true) {
             return userError("Only admins can post the announcement.")
+        }
+        val minecraftVersions = versionArgs.firstOrNull()?.let { input ->
+            input.split(",").map { it.trim() }
+                .takeIf { versions -> versions.all { minecraftVersionPattern.matcher(it).matches() } }
+                ?.distinct()
+                ?.sortedWith { first, second -> ArtifactNames.compareMinecraftVersions(first, second) }
+                ?: return userError(
+                    "`$input` is neither a target (preview, announcement) " +
+                            "nor a list of Minecraft versions like `26.2,26.3`.",
+                )
         }
 
         if (!running.compareAndSet(false, true)) return reply("A changelog is already being generated $PLEADING_FACE")
@@ -71,10 +89,9 @@ object ChangelogCommand : BaseCommand() {
             return userError("Please wait ${(cooldown - passed).format()} before generating the next changelog.")
         }
 
-        logAction("generates the changelog (${target.label})")
         Utils.runAsync("changelog ${target.label}") {
             try {
-                generate(target)
+                generate(target, minecraftVersions)
             } catch (e: Throwable) {
                 // the bot channel still gets the error when the reply itself throws
                 try {
@@ -88,7 +105,7 @@ object ChangelogCommand : BaseCommand() {
         }
     }
 
-    private fun CommandEvent.generate(target: ChangelogTarget) {
+    private fun CommandEvent.generate(target: ChangelogTarget, givenMinecraftVersions: List<String>?) {
         val tag = github.getLatestTag().name
         if (!tagPattern.matcher(tag).matches()) error("Unexpected tag name `$tag`")
         val latest = ModVersion.fromString(tag)
@@ -102,8 +119,15 @@ object ChangelogCommand : BaseCommand() {
                 latest to latest
             }
         }
+        val minecraftVersions = when (target) {
+            ChangelogTarget.PREVIEW -> givenMinecraftVersions
+            ChangelogTarget.ANNOUNCEMENT -> findMinecraftVersions(version, givenMinecraftVersions) ?: return
+        }
 
-        val result = ChangelogGenerator.generate(version, previousVersion) { lastStart = SimpleTimeMark.now() }
+        logAction("generates the changelog (${target.label})")
+        val result = ChangelogGenerator.generate(version, previousVersion, minecraftVersions) {
+            lastStart = SimpleTimeMark.now()
+        }
         val outcome = try {
             post(target, version, result)
         } catch (e: Exception) {
@@ -111,6 +135,54 @@ object ChangelogCommand : BaseCommand() {
             PostOutcome("Error while posting: ${e.message}")
         }
         replyLong(buildReply(version, target, result, outcome))
+    }
+
+    /**
+     * The Minecraft versions for the announcement of [version]: [given] when passed by hand, read from Modrinth
+     * otherwise. [given] has to be part of the jars of the GitHub release, Modrinth has to match them exactly.
+     * Null after telling the user why.
+     */
+    private fun CommandEvent.findMinecraftVersions(version: ModVersion, given: List<String>?): List<String>? {
+        // a draft may still miss jars, the published releases of this repo are immutable
+        val release = github.getReleases()?.find { it.tagName == version.asTag && !it.draft }
+        val githubVersions = ArtifactNames.minecraftVersions(release?.assets.orEmpty().map { it.name })
+        if (githubVersions.isEmpty()) {
+            userError("The GitHub release `$version` does not exist yet or has no SkyHanni jars.")
+            return null
+        }
+        if (given != null) {
+            val missing = given - githubVersions.toSet()
+            if (missing.isEmpty()) return given
+            userError(
+                "The GitHub release `$version` has no jar for ${missing.joinToString()}, " +
+                        "only for ${githubVersions.joinToString()}.",
+            )
+            return null
+        }
+
+        val problem = try {
+            val upload = ModrinthVersions.findUpload(version)
+            when {
+                upload == null -> "Modrinth has no upload of `$version` yet."
+                upload.minecraftVersions.isEmpty() ->
+                    "No Modrinth file of `$version` is a SkyHanni jar: ${upload.fileNames.joinToString { "`$it`" }}."
+                upload.minecraftVersions != githubVersions ->
+                    "Modrinth has `$version` for ${upload.minecraftVersions.joinToString()}, " +
+                            "the GitHub release for ${githubVersions.joinToString()}."
+                else -> return upload.minecraftVersions
+            }
+        } catch (e: ModrinthVersions.UnavailableException) {
+            BOT.logger.warn("Modrinth is not available", e)
+            "Modrinth is not available (${e.message})."
+        } catch (e: Exception) {
+            e.handleError("Discord command: `$name`", "Reading the Modrinth versions of $version")
+            "Could not read the answer of Modrinth (${e.message ?: e.javaClass.simpleName})."
+        }
+        userError(
+            "$problem Pass the Minecraft versions by hand to post anyway:\n" +
+                    "```\n/changelog target:announcement minecraft:${githubVersions.joinToString(",")}\n```",
+        )
+        return null
     }
 
     /** Posts or edits the message of [target] and says what happened. */

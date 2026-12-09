@@ -215,7 +215,7 @@ object PullRequestCommand : BaseCommand() {
             .mapNotNull { it.toVersionedArtifact() }
             .distinctBy { it.minecraftVersion }
             .sortedWith { first, second ->
-                compareMinecraftVersions(first.minecraftVersion, second.minecraftVersion)
+                ArtifactNames.compareMinecraftVersions(first.minecraftVersion, second.minecraftVersion)
             }
 
         return buildString {
@@ -262,18 +262,6 @@ object PullRequestCommand : BaseCommand() {
         return VersionedArtifact(minecraftVersion, id)
     }
 
-    private fun compareMinecraftVersions(first: String, second: String): Int {
-        val firstParts = first.split(".").map { it.toIntOrNull() ?: 0 }
-        val secondParts = second.split(".").map { it.toIntOrNull() ?: 0 }
-
-        for (index in 0 until maxOf(firstParts.size, secondParts.size)) {
-            val comparison = firstParts.getOrElse(index) { 0 }.compareTo(secondParts.getOrElse(index) { 0 })
-            if (comparison != 0) return comparison
-        }
-
-        return first.compareTo(second)
-    }
-
     private fun parseToUnixTime(isoTimestamp: String): Long =
         Instant.from(DateTimeFormatter.ISO_INSTANT.parse(isoTimestamp)).epochSecond
 
@@ -294,7 +282,7 @@ object PullRequestCommand : BaseCommand() {
             return
         }
         val prNumber = args[1].toIntOrNull() ?: run {
-            reply("unknwon number $PLEADING_FACE (${args[1]})")
+            reply("unknown number $PLEADING_FACE (${args[1]})")
             return
         }
 
@@ -324,7 +312,7 @@ object PullRequestCommand : BaseCommand() {
         val (_, downloadTime) = timeExecution {
             github.downloadArtifact(artifactId, fileRaw)
         }
-        reply("artifact downnloaded in ${downloadTime.format()}")
+        reply("artifact downloaded in ${downloadTime.format()}")
 
         Utils.unzipFile(fileRaw, fileUnzipped)
         fileRaw.delete()
