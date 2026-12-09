@@ -8,9 +8,16 @@ enum class ChangelogTarget(val label: String, val configKey: String) {
     ANNOUNCEMENT("announcement", "changelogWebhookAnnouncement"),
     ;
 
-    /** The text as it gets posted here. The preview marks the title in the first line, that beta is not released yet. */
+    /**
+     * The text as it gets posted here. The preview marks the title in the first line, that beta is not released yet,
+     * and leaves out the links to the full changelog and the downloads, which only exist after the release.
+     */
     fun postedText(text: String): String = if (this == PREVIEW) {
-        text.lines().let { (listOf(it.first() + " (preview)") + it.drop(1)).joinToString("\n") }
+        val lines = text.lines()
+        // the changelog builder starts its links with this line
+        val linksStart = lines.indexOfFirst { it.startsWith("For more details, see the ") }.takeIf { it > 0 }
+        val shown = linksStart?.let { lines.take(it) } ?: lines
+        (listOf(shown.first() + " (preview)") + shown.drop(1)).joinToString("\n")
     } else {
         text
     }

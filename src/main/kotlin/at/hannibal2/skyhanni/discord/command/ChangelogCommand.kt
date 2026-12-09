@@ -28,7 +28,7 @@ object ChangelogCommand : BaseCommand() {
         Option("target", "preview (default) or announcement.", required = false, autoComplete = true),
         Option(
             "minecraft",
-            "Minecraft versions like 26.2,26.3. Without it: defaults for preview, Modrinth for announcement.",
+            "Minecraft versions like 26.2,26.3, only for the announcement. Without it: read from Modrinth.",
             required = false,
         ),
     )
@@ -81,6 +81,9 @@ object ChangelogCommand : BaseCommand() {
                             "nor a list of Minecraft versions like `26.2,26.3`.",
                 )
         }
+        if (minecraftVersions != null && target == ChangelogTarget.PREVIEW) {
+            return userError("Minecraft versions can only be passed for the announcement.")
+        }
 
         if (!running.compareAndSet(false, true)) return reply("A changelog is already being generated $PLEADING_FACE")
         val passed = lastStart.passedSince()
@@ -119,8 +122,9 @@ object ChangelogCommand : BaseCommand() {
                 latest to latest
             }
         }
+        // the preview cuts off the download lines, so the builder defaults are enough there
         val minecraftVersions = when (target) {
-            ChangelogTarget.PREVIEW -> givenMinecraftVersions
+            ChangelogTarget.PREVIEW -> null
             ChangelogTarget.ANNOUNCEMENT -> findMinecraftVersions(version, givenMinecraftVersions) ?: return
         }
 
